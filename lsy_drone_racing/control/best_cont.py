@@ -655,6 +655,11 @@ class MyController(Controller):
         self.k_kap = 0.1  # thrust factor estimation gain (per step)
         self.dist_par = 0.3  # share of the error along the thrust axis that stays additive
         self.dist_max = np.array([1.5, 1.5, 2.0])
+        # Anti-windup: no observer update while the last thrust command is above this [N]. Near
+        # the motor limit the commanded lift / torque is not realised; the observer would read
+        # this as a heavier drone, raise the thrust further and the drone flips (CLAUDE.md, D19)
+        self.obs_f_freeze = 1.0
+        self.f_abs = MPC_F_ABS  # absolute thrust limit of the MPCC at runtime [N]
         self.takeoff_height = 0.03  # vertical take-off up to start height + this (fixed thrust) [m]
         self.obs_height = 0.05  # disturbance observer active above start height + this [m]
         self.takeoff_f = 0.78  # thrust during take-off [N]
@@ -684,6 +689,23 @@ class MyController(Controller):
             # Above ~60 deg the motors saturate in hard manoeuvres (yaw is lost, then the drone)
             self.tilt_max = 1.0
             self.push_frame = 0.22
+            # Lap-time tuning (CLAUDE.md, D19): success > 80 % instead of ~96 %. Track more of the
+            # time-optimal profile than 70 %, push less beyond the limit, keep thrust reserve
+            # with a lower tilt limit and freeze the observer near the thrust limit (anti-windup).
+            # Smaller detours around unseen poles (shorter, less tight paths) allow tracking 105 %
+            # of the time-optimal profile. Runtime values from a joint constrained TuRBO search
+            # (D19 step 22). 300 seeds: 86.3 %, 6.55 s (before D19: 92.5 %, 8.2 s)
+            self.pole_unc = 0.10
+            self.topt_vf = 1.0071
+            self.ds_add = 0.1966
+            self.tilt_max = 0.8635
+            self.v_pass = 2.6139
+            self.v_max = 3.8293
+            self.k_dist = 0.1387
+            self.gate_w = 0.1026
+            self.push_pole = 0.1734
+            self.margin = 0.0197
+            self.obs_f_freeze = 0.65
 
         self._solve_ms = []
         self._speed_sum = 0.0
@@ -1329,7 +1351,7 @@ class MyController(Controller):
                 y_ref[4] = vmax[j] + self.ds_add
                 sol.set(j, "yref", y_ref)
         # Thrust limit follows the thrust factor: heavy drones get the same acceleration
-        f_max = float(np.clip(MPC_F_MAX / self._kap, MPC_F_MAX, MPC_F_ABS))
+        f_max = float(min(max(MPC_F_MAX / self._kap, MPC_F_MAX), self.f_abs))
         # Tilt limit at runtime (<= MPC_TILT_MAX, which is built into the model): per axis as a box
         # bound, the total tilt via the upper bound of its (soft) nonlinear constraint
         tm = min(self.tilt_max, MPC_TILT_MAX)
@@ -1466,7 +1488,7 @@ class MyController(Controller):
         # The observer only runs in free flight: on the ground, contact forces would be learned as
         # a disturbance (the start height is random, so the drone may count as airborne at once)
         self._obs_on |= p[2] > self._start[2] + self.obs_height
-        if self._v_pred is not None and self._obs_on:
+        if self._v_pred is not None and self._obs_on and self._f_cmd < self.obs_f_freeze:
             # Observer: error of the velocity prediction -> along the thrust axis mainly the
             # thrust factor (mass), otherwise an additive disturbance acceleration
             err = (v - self._v_pred) * self._freq
