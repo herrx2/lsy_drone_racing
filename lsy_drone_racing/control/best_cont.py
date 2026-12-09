@@ -20,6 +20,7 @@ from scipy.optimize import minimize_scalar
 from scipy.spatial.transform import Rotation
 
 from lsy_drone_racing.control import Controller
+from lsy_drone_racing.utils.flight_log import FlightLog
 
 if TYPE_CHECKING:
     from typing import Any
@@ -781,6 +782,51 @@ class MyController(Controller):
         self._known = np.r_[obs["gates_visited"], obs["obstacles_visited"]].astype(bool)
         self._build_path(obs)
 
+        # ---- Flight recorder (only if the environment variable FLIGHT_LOG is set) -------------
+        self._lg_mode, self._lg_mpc = 0, {}
+        self._flog = None
+        self._flog_t0 = None
+        self._open_flight_log(obs)
+
+    def _open_flight_log(self, obs: dict[str, Any]) -> None:
+        """Start a new flight log with all parameters and model constants as metadata."""
+        params = {
+            k: v
+            for k, v in vars(self).items()
+            if not k.startswith("_") and isinstance(v, (bool, int, float, tuple, list))
+        }
+        consts = {
+            k: v
+            for k, v in globals().items()
+            if k.startswith("MPC_") or k in ("THRUST_SCALE", "MELLINGER_F_PER_ACC", "DRAG", "NU")
+        }
+        meta = {
+            "controller": "best_cont.py",
+            "freq": self._freq,
+            "params": params,
+            "consts": consts,
+            "start": self._start,
+            "gate_sequence": self._seq,
+            "gate_sequence_direction": self._dirs,
+            "gates_pos_init": obs["gates_pos"],
+            "gates_quat_init": obs["gates_quat"],
+            "obstacles_pos_init": obs["obstacles_pos"],
+            "plan_time": self._plan_time,
+            "plan_fallback": self._plan_fallback,
+            "plan_relaxed": self._plan_relaxed,
+            "keys": {
+                "mode": "0 take-off, 1 MPCC, 2 fallback after solver failure, 3 rescue (tilt)",
+                "t": "wall time since the first step [s]",
+                "tilt/dtilt": "measured [roll, pitch] in the MPCC convention and their rates",
+                "x1": "MPCC prediction one step ahead: p, tilt, v, dtilt, al, f, f_cmd, s, ds",
+                "pred_p": "predicted positions over the horizon (N+1, 3)",
+            },
+        }
+        self._flog = FlightLog.from_env(meta)
+        self._flog_t0 = None
+        if self._flog is not None:
+            self._flog.add_path(0, self._path.pts)
+
     # ==================================================================================
     # Initial guess: waypoints through the gates, around poles and frames
     # ==================================================================================
@@ -1397,6 +1443,14 @@ class MyController(Controller):
         self._extra_iter = 0
         self._solve_ms.append(1000.0 * (time.perf_counter() - solve_start))
         x1 = sol.get(1, "x")
+        xs_sol = sol.get_flat("x").reshape(n + 1, -1)  # whole predicted trajectory at once
+        if self._flog is not None:
+            self._lg_mpc = {
+                "status": status,
+                "solve_ms": self._solve_ms[-1],
+                "x1": x1,
+                "pred_p": xs_sol[:, 0:3],
+            }
         if status != 0 or not np.all(np.isfinite(x1)):
             self._mpc_warm = False
             self._mpc_fail += 1
@@ -1405,7 +1459,7 @@ class MyController(Controller):
         self._v_pred = x1[5:8]
         self._al = x1[10:12]
         self._f_cmd = float(np.clip(x1[13], MPC_F_MIN, MPC_F_ABS))
-        self._ds_pred = np.array([sol.get(j, "x")[15] for j in range(n + 1)])
+        self._ds_pred = xs_sol[:, 15].copy()
         # Invert the inner loop: the middle of the control interval is the reference
         u0 = sol.get(0, "u")
         tilt_m = 0.5 * (tilt + x1[3:5])
@@ -1417,6 +1471,8 @@ class MyController(Controller):
         # Body rates at fixed yaw from the tilt rates (R = Ry(pitch) Rx(roll))
         cr, sr = np.cos(tilt_m[0]), np.sin(tilt_m[0])
         rate_b = np.array([rate_m[0], rate_m[1] * cr, -rate_m[1] * sr])
+        if self._flog is not None:
+            self._lg_mpc.update(tilt_cmd=tilt_cmd, rate_cmd=rate_b)
         return tilt_cmd, self._f_cmd, rate_b
 
     @staticmethod
@@ -1445,6 +1501,59 @@ class MyController(Controller):
     def compute_control(
         self, obs: dict[str, Any], info: dict[str, Any] | None = None
     ) -> NDArray[np.float32]:
+        """Compute the command from the current observation (and record it if logging)."""
+        if self._flog is None:
+            return self._compute_control(obs)
+        t_start = time.perf_counter()
+        if self._flog_t0 is None:
+            self._flog_t0 = t_start
+        self._lg_mode, self._lg_mpc = 1, {}
+        action = self._compute_control(obs)
+        self._record_step(obs, action, t_start)
+        return action
+
+    def _record_step(
+        self, obs: dict[str, Any], action: NDArray[np.float32], t_start: float
+    ) -> None:
+        """One row of the flight log: measurement, command, MPCC and observer state."""
+        n = self.mpc_n
+        mpc = self._lg_mpc
+        nan = np.nan
+        tilt, dtilt = _tilt_state(np.asarray(obs["quat"], float), np.asarray(obs["ang_vel"], float))
+        self._flog.record(
+            t=t_start - self._flog_t0,
+            tick=self._tick,
+            mode=self._lg_mode,
+            comp_ms=1000.0 * (time.perf_counter() - t_start),
+            pos=obs["pos"],
+            vel=obs["vel"],
+            quat=obs["quat"],
+            ang_vel=obs["ang_vel"],
+            tilt=tilt,
+            dtilt=dtilt,
+            action=action,
+            n_gates_passed=int(obs["n_gates_passed"]),
+            gates_pos=obs["gates_pos"],
+            gates_quat=obs["gates_quat"],
+            gates_visited=np.asarray(obs["gates_visited"], dtype=bool),
+            obstacles_pos=obs["obstacles_pos"],
+            obstacles_visited=np.asarray(obs["obstacles_visited"], dtype=bool),
+            s=self._s,
+            ref=self._path(self._s),
+            v_lim=float(np.interp(self._s, self._path.ss, self._vmax)),
+            kap=self._kap,
+            dist=self._dist,
+            f_est=self._f_est,
+            f_cmd=self._f_cmd,
+            status=mpc.get("status", -1),
+            solve_ms=mpc.get("solve_ms", nan),
+            tilt_cmd=mpc.get("tilt_cmd", np.full(2, nan)),
+            rate_cmd=mpc.get("rate_cmd", np.full(3, nan)),
+            x1=mpc.get("x1", np.full(16, nan)),
+            pred_p=mpc.get("pred_p", np.full((n + 1, 3), nan)),
+        )
+
+    def _compute_control(self, obs: dict[str, Any]) -> NDArray[np.float32]:
         """Compute the command from the current observation."""
         p = np.asarray(obs["pos"], dtype=float)
         v = np.asarray(obs["vel"], dtype=float)
@@ -1460,6 +1569,7 @@ class MyController(Controller):
         # drone towards the climbing path and it would lift off sideways
         self._airborne |= p[2] > self._start[2] + self.takeoff_height
         if not self._airborne:  # vertical take-off: measurement as set point, fixed thrust
+            self._lg_mode = 0
             self._v_pred = None
             f_cmd = self.takeoff_f
             acc = np.array([0.0, 0.0, f_cmd / MELLINGER_F_PER_ACC]) - GRAVITY
@@ -1469,6 +1579,7 @@ class MyController(Controller):
 
         z_up = float(Rotation.from_quat(quat).apply([0.0, 0.0, 1.0])[2])
         if z_up < np.cos(MPC_RESCUE_TILT):  # the model is not valid here: level the drone first
+            self._lg_mode = 3
             self._v_pred = None
             self._mpc_warm = False
             self._al = np.zeros(2)
@@ -1502,6 +1613,7 @@ class MyController(Controller):
             self._dist = np.clip(self._dist + self.k_dist * err, -self.dist_max, self.dist_max)
         res = self._mpcc_control(p, v, quat, ang_vel)
         if res is None:
+            self._lg_mode = 2
             self._v_pred = None
             t = self._path.tangent(self._s)
             return self._mellinger_cmd(self._path(self._s + 0.3), t * 1.0)
@@ -1531,6 +1643,8 @@ class MyController(Controller):
         if np.any(known & ~self._known):
             self._known = known
             self._build_path(obs)
+            if self._flog is not None:
+                self._flog.add_path(self._tick, self._path.pts)
         return False
 
     def episode_callback(self) -> None:
@@ -1555,6 +1669,9 @@ class MyController(Controller):
             "solve_p95_ms": float(np.percentile(self._solve_ms, 95)) if self._solve_ms else None,
         }
         print("DRONE_METRICS " + json.dumps(summary))
+        if self._flog is not None:
+            self._flog.meta["summary"] = summary
+            self._flog.close()
 
     def render_callback(self, sim: Sim) -> None:
         """Draw the current path in the simulation."""
@@ -1571,3 +1688,5 @@ class MyController(Controller):
         self._mpc_warm = False
         self._v_pred = None
         self._mpc_fail = 0
+        if self._flog is not None:  # one file per episode (simulation with several runs)
+            self._open_flight_log(self._last_obs)
