@@ -4,7 +4,9 @@ The recorder collects one row of named arrays per control step and writes them t
 file. It is built for the real deployment, where ``scripts/deploy.py`` never calls
 ``episode_callback`` and a flight may end with Ctrl+C or a crash: the file is therefore rewritten
 in a background thread every ``save_every`` steps (atomic replace) and once more at interpreter
-exit. A flight that is killed hard loses at most the last ``save_every`` steps.
+exit, during which further Ctrl+C presses are ignored. A flight that is killed hard (kill -9,
+closed terminal) loses at most the last ``save_every`` steps; the file on disk is never left
+half-written.
 
 Usage (inside a controller)::
 
@@ -24,6 +26,7 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import signal
 import threading
 import time
 from pathlib import Path
@@ -128,9 +131,18 @@ class FlightLog:
         """Final save (called by the controller and at interpreter exit)."""
         if self._closed or self._n == 0:
             return
-        self._closed = True
-        self.save(background=False)
-        print(f"[FlightLog] {self._n} steps saved to {self.path}")
+        # Further Ctrl+C presses must not abort the final save (it takes a few ms). Signal
+        # handlers can only be changed from the main thread, which is where atexit runs.
+        old = None
+        if threading.current_thread() is threading.main_thread():
+            old = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            self._closed = True
+            self.save(background=False)
+            print(f"[FlightLog] {self._n} steps saved to {self.path}", flush=True)
+        finally:
+            if old is not None:
+                signal.signal(signal.SIGINT, old)
 
 
 def _json_default(obj: Any) -> Any:
