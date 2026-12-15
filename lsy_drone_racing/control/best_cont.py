@@ -567,13 +567,27 @@ class PathGeo:
         return float(res.x if res.fun < sq[k] else grid[k])
 
 
+# Parameter overrides without editing the code, e.g. at the lab:
+#   CTRL_SET='{"topt_vf": 0.7, "v_max": 3.0}' python scripts/deploy.py --config level3.toml
+# Same semantics as tools/diag.py --set: the value replaces every assignment in __init__.
+_OVERRIDES: dict[str, Any] = json.loads(os.environ.get("CTRL_SET", "") or "{}")
+
+
 class MyController(Controller):
     """Time-optimal path through the gates + MPCC (maximise progress in a tunnel)."""
+
+    if _OVERRIDES:
+
+        def __setattr__(self, k: str, v: object) -> None:
+            """Apply the CTRL_SET overrides to the parameters."""
+            object.__setattr__(self, k, _OVERRIDES.get(k, v))
 
     def __init__(self, obs: dict[str, Any], info: dict[str, Any], config: ConfigDict) -> None:
         """Initialise planner, MPCC and the controller state."""
         super().__init__(obs, info, config)
         self._freq = config.env.freq
+        if _OVERRIDES:
+            print(f"[best_cont] parameter overrides from CTRL_SET: {_OVERRIDES}")
 
         # ---- Time-optimal trajectory -------------------------------------------------------
         self.plan_n = 30  # nodes per segment
@@ -664,6 +678,10 @@ class MyController(Controller):
         self.takeoff_height = 0.03  # vertical take-off up to start height + this (fixed thrust) [m]
         self.obs_height = 0.05  # disturbance observer active above start height + this [m]
         self.takeoff_f = 0.78  # thrust during take-off [N]
+        # Watchdog: stop the race and hold position if the drone is this far from the reference
+        # (sim: <= 0.16 m in normal flight). Protects the real drone; 0 = off [m]
+        self.wd_dev = 0.4
+        self.wd_tau = 0.4  # time constant of the braking manoeuvre [s]
         self.takeoff_dz = 0.04  # state at the hand-over to the MPCC: height above start [m]
         self.takeoff_vz = 0.6  # ... and climb rate [m/s] (start point of the plan)
         self.tun_z = 2000.0  # penalty for leaving the tunnel per m (linear / quadratic)
@@ -762,6 +780,8 @@ class MyController(Controller):
             pass
         m = self.arena_margin
         self._bounds = (np.r_[lo[:2] + m, -1.0], np.r_[hi[:2] - m, hi[2] - m])
+        self._arena = (lo, hi)
+        self._wd_hold = None  # (start tick, position, end point) once the watchdog has fired
         self._plan_fallback = False
         self._plan_relaxed = False  # plan from the relaxed second stage
         self._plan_time = 0.0  # computation time of the time-optimal plan (0 = from cache) [s]
@@ -815,7 +835,7 @@ class MyController(Controller):
             "plan_fallback": self._plan_fallback,
             "plan_relaxed": self._plan_relaxed,
             "keys": {
-                "mode": "0 take-off, 1 MPCC, 2 fallback after solver failure, 3 rescue (tilt)",
+                "mode": "0 take-off, 1 MPCC, 2 fallback (solver failure), 3 rescue, 4 watchdog",
                 "t": "wall time since the first step [s]",
                 "tilt/dtilt": "measured [roll, pitch] in the MPCC convention and their rates",
                 "x1": "MPCC prediction one step ahead: p, tilt, v, dtilt, al, f, f_cmd, s, ds",
@@ -1576,6 +1596,27 @@ class MyController(Controller):
             self._f_est = f_cmd + (self._f_est - f_cmd) * np.exp(-1.0 / (self._freq * MPC_TAU))
             self._f_cmd = f_cmd
             return np.concatenate((p, v, acc, [0.0, 0.0, 0.0, 1.0], np.zeros(3))).astype(np.float32)
+
+        if self._wd_hold is None and self.wd_dev > 0:
+            dev = float(np.linalg.norm(p - self._last_ref))
+            if dev > self.wd_dev:
+                lo, hi = self._arena
+                p_end = np.clip(p + v * self.wd_tau, lo + 0.3, hi - 0.3)
+                self._wd_hold = (self._tick, p.copy(), p_end)
+                print(
+                    f"[best_cont] WATCHDOG: {dev:.2f} m from the reference at t="
+                    f"{self._tick / self._freq:.2f}s, pos={np.round(p, 2)} -> holding position"
+                )
+        if self._wd_hold is not None:  # stays latched: the race is over, brake and hover
+            # Smooth exponential stop at p_end: a zero-velocity set point at full speed makes
+            # the onboard controller brake so hard that its thrust direction tips over (sim)
+            self._lg_mode = 4
+            self._v_pred = None
+            self._mpc_warm = False
+            k0, p0, p_end = self._wd_hold
+            e = np.exp(-(self._tick - k0) / (self._freq * self.wd_tau))
+            d = p_end - p0
+            return self._mellinger_cmd(p_end - d * e, d / self.wd_tau * e)
 
         z_up = float(Rotation.from_quat(quat).apply([0.0, 0.0, 1.0])[2])
         if z_up < np.cos(MPC_RESCUE_TILT):  # the model is not valid here: level the drone first

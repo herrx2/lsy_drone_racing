@@ -23,7 +23,7 @@ from pathlib import Path
 import fire
 import numpy as np
 
-MODES = {0: "take-off", 1: "MPCC", 2: "fallback", 3: "rescue"}
+MODES = {0: "take-off", 1: "MPCC", 2: "fallback", 3: "rescue", 4: "watchdog"}
 
 
 def _r(x: np.ndarray, k: int = 3) -> list:
@@ -162,7 +162,7 @@ def plot(d: dict, out: Path, show: bool = False) -> None:
         a.plot(t[1:], np.diff(t) * 1000, label="loop period [ms]")
     a.plot(t, d["solve_ms"], label="solve [ms]")
     a.plot(t, d["comp_ms"], label="compute_control [ms]")
-    a.plot(t, d["mode"] * 5, label="mode x5 (0 take-off, 1 MPCC, 2 fallback, 3 rescue)")
+    a.plot(t, d["mode"] * 5, label="mode x5 (0 take-off, 1 MPCC, 2 fallback, 3 rescue, 4 watchdog)")
     a.set_title("timing"), a.legend(fontsize=7)
     for a in ax.flat[1:]:
         a.set_xlabel("t [s]"), a.grid(alpha=0.3)
@@ -179,7 +179,8 @@ def main(*paths: str, show: bool = False, no_plot: bool = False) -> None:
     """Report on one or several logs (default: the newest in logs/flights)."""
     files = [f for p in paths for f in sorted(glob.glob(p))] if paths else []
     if not files:
-        logs = sorted(Path("logs/flights").glob("flight_*.npz"), key=lambda p: p.stat().st_mtime)
+        folder = Path(__file__).resolve().parents[1] / "logs" / "flights"
+        logs = sorted(folder.glob("flight_*.npz"), key=lambda p: p.stat().st_mtime)
         logs = [p for p in logs if not p.name.endswith(".tmp.npz")]
         if not logs:
             sys.exit("no logs found in logs/flights (set FLIGHT_LOG=1 before flying)")

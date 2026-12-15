@@ -68,8 +68,12 @@ class FlightLog:
         val = os.environ.get(ENV_VAR, "").strip()
         if val in ("", "0", "false", "False"):
             return None
-        folder = Path("logs/flights") if val in ("1", "true", "True") else Path(val)
-        return cls(folder, meta)
+        # Default at the repo root, independent of the folder the script is started from
+        repo = Path(__file__).resolve().parents[2]
+        folder = repo / "logs" / "flights" if val in ("1", "true", "True") else Path(val)
+        log = cls(folder.expanduser().resolve(), meta)
+        print(f"[FlightLog] recording to {log.path}", flush=True)
+        return log
 
     def record(self, **values: Any) -> None:
         """Append one step. Missing keys of earlier steps are filled with NaN at save time."""
