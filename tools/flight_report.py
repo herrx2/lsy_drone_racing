@@ -81,7 +81,10 @@ def summary(d: dict) -> dict:
     return {
         "steps": int(len(mode)),
         "duration_s": round(float(d["t"][-1]), 2) if len(mode) else 0.0,
-        "gates": f"{int(d['n_gates_passed'][-1])}/{len(meta.get('gate_sequence', []))}",
+        # the final observation (after the last step) is in the metadata of newer logs
+        "gates": f"{int(meta.get('final', {}).get('n_gates_passed', d['n_gates_passed'][-1]))}"
+        f"/{len(meta.get('gate_sequence', []))}",
+        "attitude_rejected": int(d["att_rejected"].sum()) if "att_rejected" in d else None,
         "end_mode": MODES.get(int(mode[-1]), "?"),
         "end_pos": _r(d["pos"][-1], 2),
         "min_z_air": round(float(d["pos"][air, 2].min()), 3) if air.any() else None,

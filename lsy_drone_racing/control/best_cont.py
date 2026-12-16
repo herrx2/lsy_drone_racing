@@ -674,6 +674,17 @@ class MyController(Controller):
         # the motor limit the commanded lift / torque is not realised; the observer would read
         # this as a heavier drone, raise the thrust further and the drone flips (CLAUDE.md, D19)
         self.obs_f_freeze = 1.0
+        # Observer rate limits: after a frozen phase the first errors are large, and an estimate
+        # that jumps by ~3 m/s^2 in one step made the MPCC reverse its plan (real flight 12:36)
+        self.obs_dd_max = 0.15  # max change of the disturbance estimate per step [m/s^2]
+        self.obs_dk_max = 0.01  # max change of the thrust factor per step
+        # Attitude plausibility check: the motion capture once reported 23 -> 118 -> 35 deg of tilt
+        # within 80 ms while the measured acceleration did not change (real flight 12:39)
+        self.att_jump = 0.45  # max deviation from the attitude predicted with the gyro [rad]
+        self.att_hold_max = 5  # accept the measurement anyway after this many rejected steps
+        # Lower thrust bound of the MPCC: at minimum thrust the real motors give almost no torque
+        # (flip of real flight 12:36 during a pitch reversal at 0.15 N)
+        self.f_min = MPC_F_MIN
         self.f_abs = MPC_F_ABS  # absolute thrust limit of the MPCC at runtime [N]
         self.takeoff_height = 0.03  # vertical take-off up to start height + this (fixed thrust) [m]
         self.obs_height = 0.05  # disturbance observer active above start height + this [m]
@@ -796,6 +807,8 @@ class MyController(Controller):
         self._s = 0.0
         self._ds_pred = np.zeros(self.mpc_n + 1)
         self._mpc_fail = 0
+        self._att_ok = None  # last plausible attitude: (quaternion, body rates, steps since)
+        self._att_rej = 0  # rejected attitude measurements (episode)
 
         # ---- Planning: time-optimal trajectory (once per track), then path -------------------
         self._nominal(obs)
@@ -1421,9 +1434,10 @@ class MyController(Controller):
         # Tilt limit at runtime (<= MPC_TILT_MAX, which is built into the model): per axis as a box
         # bound, the total tilt via the upper bound of its (soft) nonlinear constraint
         tm = min(self.tilt_max, MPC_TILT_MAX)
+        f_min = float(np.clip(self.f_min, MPC_F_MIN, 0.5 * f_max))
         uh_tilt = np.cos(MPC_TILT_MAX) - np.cos(tm)
         for j in range(1, n + 1):
-            sol.constraints_set(j, "lbx", np.array([self.z_min, -tm, -tm, MPC_F_MIN, 0.0]))
+            sol.constraints_set(j, "lbx", np.array([self.z_min, -tm, -tm, f_min, 0.0]))
             sol.constraints_set(j, "ubx", np.array([2.4, tm, tm, f_max, vmax[j]]))
             n_h = 5 if j == n else 7
             uh = np.zeros(n_h)
@@ -1523,17 +1537,49 @@ class MyController(Controller):
     ) -> NDArray[np.float32]:
         """Compute the command from the current observation (and record it if logging)."""
         if self._flog is None:
-            return self._compute_control(obs)
+            return self._compute_control(self._check_attitude(obs))
         t_start = time.perf_counter()
         if self._flog_t0 is None:
             self._flog_t0 = t_start
         self._lg_mode, self._lg_mpc = 1, {}
-        action = self._compute_control(obs)
-        self._record_step(obs, action, t_start)
+        obs_c = self._check_attitude(obs)
+        action = self._compute_control(obs_c)
+        self._record_step(obs, action, t_start, obs_c)
         return action
 
+    def _check_attitude(self, obs: dict[str, Any]) -> dict[str, Any]:
+        """Replace an implausible attitude measurement by the gyro prediction (max. a few steps).
+
+        Prediction: last plausible attitude rotated by its body rates over the steps since. A
+        measurement that deviates more than ``att_jump`` from it is physically impossible for the
+        drone (the controller never commands such rates) and is treated as a sensor glitch.
+        """
+        quat = np.asarray(obs["quat"], dtype=float)
+        w = np.asarray(obs["ang_vel"], dtype=float)
+        if self._att_ok is not None and self.att_jump > 0:
+            q0, w0, k = self._att_ok
+            pred = Rotation.from_quat(q0) * Rotation.from_rotvec(w0 * (k + 1) / self._freq)
+            jump = (pred.inv() * Rotation.from_quat(quat)).magnitude()
+            if jump > self.att_jump and k < self.att_hold_max:
+                self._att_ok = (q0, w0, k + 1)
+                self._att_rej += 1
+                print(
+                    f"[best_cont] attitude measurement rejected at t={self._tick / self._freq:.2f}s"
+                    f" ({np.degrees(jump):.0f} deg from the prediction)"
+                )
+                obs = dict(obs)
+                obs["quat"] = pred.as_quat()
+                obs["ang_vel"] = w0
+                return obs
+        self._att_ok = (quat.copy(), w.copy(), 0)
+        return obs
+
     def _record_step(
-        self, obs: dict[str, Any], action: NDArray[np.float32], t_start: float
+        self,
+        obs: dict[str, Any],
+        action: NDArray[np.float32],
+        t_start: float,
+        obs_c: dict[str, Any],
     ) -> None:
         """One row of the flight log: measurement, command, MPCC and observer state."""
         n = self.mpc_n
@@ -1549,6 +1595,8 @@ class MyController(Controller):
             vel=obs["vel"],
             quat=obs["quat"],
             ang_vel=obs["ang_vel"],
+            quat_used=obs_c["quat"],
+            att_rejected=obs_c is not obs,
             tilt=tilt,
             dtilt=dtilt,
             action=action,
@@ -1647,11 +1695,13 @@ class MyController(Controller):
             z_b = Rotation.from_quat(quat).apply([0.0, 0.0, 1.0])
             e_par = float(err @ z_b)
             a_thrust = MPC_KF * self._f_est / MPC_MASS
-            self._kap = float(
-                np.clip(self._kap + self.k_kap * e_par / max(a_thrust, 3.0), 0.88, 1.15)
-            )
+            kap = np.clip(self._kap + self.k_kap * e_par / max(a_thrust, 3.0), 0.88, 1.15)
+            dk = self.obs_dk_max
+            self._kap = float(np.clip(kap, self._kap - dk, self._kap + dk))
             err = err - (1.0 - self.dist_par) * e_par * z_b
-            self._dist = np.clip(self._dist + self.k_dist * err, -self.dist_max, self.dist_max)
+            dist = np.clip(self._dist + self.k_dist * err, -self.dist_max, self.dist_max)
+            dd = self.obs_dd_max
+            self._dist = np.clip(dist, self._dist - dd, self._dist + dd)
         res = self._mpcc_control(p, v, quat, ang_vel)
         if res is None:
             self._lg_mode = 2
@@ -1678,6 +1728,15 @@ class MyController(Controller):
         self._speed_sum += float(np.linalg.norm(obs["vel"]))
         self._speed_samples += 1
         self._last_obs = obs
+        if self._flog is not None and (terminated or truncated):
+            # The last observation (e.g. the final gate counted) never reaches compute_control
+            self._flog.meta["final"] = {
+                "n_gates_passed": int(obs["n_gates_passed"]),
+                "pos": np.asarray(obs["pos"]).tolist(),
+                "vel": np.asarray(obs["vel"]).tolist(),
+                "terminated": bool(terminated),
+                "truncated": bool(truncated),
+            }
 
         # Deform the path as soon as a gate or pole is seen for the first time
         known = np.r_[obs["gates_visited"], obs["obstacles_visited"]].astype(bool)
@@ -1706,6 +1765,7 @@ class MyController(Controller):
             "gates": int(o["n_gates_passed"]),
             "expected_gates": len(self._seq),
             "mpc_fail": self._mpc_fail,
+            "att_rejected": self._att_rej,
             "mean_speed": self._speed_sum / max(self._speed_samples, 1),
             "solve_p95_ms": float(np.percentile(self._solve_ms, 95)) if self._solve_ms else None,
         }
@@ -1729,5 +1789,7 @@ class MyController(Controller):
         self._mpc_warm = False
         self._v_pred = None
         self._mpc_fail = 0
+        self._att_ok = None
+        self._att_rej = 0
         if self._flog is not None:  # one file per episode (simulation with several runs)
             self._open_flight_log(self._last_obs)
