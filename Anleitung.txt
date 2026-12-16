@@ -1,0 +1,45 @@
+Setup in the lab (once, about 10 min)
+
+cd ~/lsy_drone_racing && git pull && git log -1    # newest commit?
+mkdir -p logs/flights
+export FLIGHT_LOG=1
+export CTRL_SET='{"topt_vf": 0.7, "v_max": 3.0, "tilt_max": 0.9}'   # your slow set from last time
+echo $FLIGHT_LOG $CTRL_SET                          # both must be printed
+Save the real track each time it is set up or moved. The file lets me replay your exact track in sim:
+
+
+python scripts/save_track_as_config.py --config level3.toml --save_config_to real_track_dec16_a.toml
+This writes config/real_track_dec16_a.toml. Name each version differently (_b, _c, …).
+
+Command for every flight
+
+python scripts/deploy.py --config level3.toml 2>&1 | tee -i logs/flights/term_$(date +%H%M%S).txt
+tee -i also saves the terminal output, including warnings, and survives Ctrl+C.
+
+Checks for every flight (30 s, do them every time)
+When	What you must see	If not
+At start	[best_cont] parameter overrides from CTRL_SET: {...} with the intended values	Fix CTRL_SET, don't fly
+At start	[FlightLog] recording to …/logs/flights/flight_….npz	FLIGHT_LOG isn't set → don't fly
+Before take-off	Wait: the planner takes up to about 60–90 s	That is normal
+At the end	[FlightLog] N steps saved to …, with N ≈ flight seconds × 50	Note it on the sheet
+Right after	python tools/flight_report.py prints steps, gates, end_mode, delay_steps, loop_ms	Note it on the sheet
+Safety
+Ctrl+C stops the motors immediately. The drone drops; it doesn't land. Use it only when needed, and press it once.
+If you see WATCHDOG in the terminal, the drone was more than 0.4 m off its path. It brakes and hovers; land it with Ctrl+C. Note it on the sheet: that flight is the interesting one.
+After a crash, check the propellers and the battery before the next flight.
+Flights, in this order
+#	CTRL_SET	Purpose
+1	slow set S	Check the logger end to end. Copy this one file to the USB stick and open it on the laptop with flight_report.py before you continue.
+2–4	S, unchanged	The main dataset: three repeats on the same track. They tell us the delay, the model error and the thrust factor κ, and whether failures repeat at the same place.
+5–6	{"topt_vf": 0.85, "v_max": 3.5, "tilt_max": 0.9}	Only if at least 2 of flights 2–4 finished: where does it start to break?
+7+	S again	More slow data is worth more than one fast attempt. Try the full preset (unset CTRL_SET) at most once, at the very end.
+Rule: change only one thing per flight, whether that's the parameters, the battery or the track. Otherwise we can't tell what caused a difference.
+
+Flight sheet (one row per flight)
+#	Time	flight_….npz file	CTRL_SET	Battery (fresh / used)	Track file	Result (gates, how it ended)	Video	Notes
+Film every flight with a phone, and say the flight number at the start of the video.
+
+Before you leave the lab
+Copy the whole logs/flights/ folder and all config/real_track_*.toml files to the USB stick.
+On the laptop, run python tools/flight_report.py "logs/flights/*.npz" --no-plot. The number of files must match the sheet.
+Don't delete anything on the lab PC until that check has passed.
