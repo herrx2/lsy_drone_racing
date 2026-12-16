@@ -1,0 +1,31 @@
+Traceback (most recent call last):
+  File "/home/ws26_push_and_pray/lsy_drone_racing/scripts/deploy.py", line 122, in <module>
+    fire.Fire(main)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/fire/core.py", line 135, in Fire
+    component_trace = _Fire(component, args, parsed_flag_args, context, name)
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/fire/core.py", line 468, in _Fire
+    component, remaining_args = _CallAndUpdateTrace(
+                                ^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/fire/core.py", line 684, in _CallAndUpdateTrace
+    component = fn(*varargs, **kwargs)
+                ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/scripts/deploy.py", line 44, in main
+    env: RealDroneRaceEnv = gymnasium.make(
+                            ^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/gymnasium/envs/registration.py", line 738, in make
+    env = env_creator(**env_spec_kwargs)  # ty:ignore[call-top-callable]
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/lsy_drone_racing/envs/real_race_env.py", line 427, in __init__
+    super().__init__(
+  File "/home/ws26_push_and_pray/lsy_drone_racing/lsy_drone_racing/envs/real_race_env.py", line 129, in __init__
+    self._ros_connector = ROSConnector(estimator_names=self.drone_names, timeout=10.0)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/drone_estimators/ros/connector.py", line 184, in __init__
+    raise TimeoutError(
+TimeoutError: Timeout while fetching initial positions for tracked objects. 
+Estimator data is missing for ['cf1'] objects. Is the estimator node running?
+[2m2026-12-16T08:29:45.901872Z[0m [31mERROR[0m ThreadId(11) [2mzenoh::api::session[0m[2m:[0m [3merror[0m[2m=[0mclose operation timed out! at /home/conda/feedstock_root/build_artifacts/libzenohc_1757053669719/_build_env/.cargo/git/checkouts/zenoh-9c599d5ef3e0480e/78dea46/zenoh/src/api/builders/close.rs:121.
+[2m2026-12-16T08:29:45.920767Z[0m [31mERROR[0m ThreadId(14) [2mzenoh::api::session[0m[2m:[0m [3merror[0m[2m=[0mclose operation timed out! at /home/conda/feedstock_root/build_artifacts/libzenohc_1757053669719/_build_env/.cargo/git/checkouts/zenoh-9c599d5ef3e0480e/78dea46/zenoh/src/api/builders/close.rs:121.
+[2m2026-12-16T08:29:45.978585Z[0m [31mERROR[0m ThreadId(11) [2mzenoh::api::session[0m[2m:[0m [3merror[0m[2m=[0mclose operation timed out! at /home/conda/feedstock_root/build_artifacts/libzenohc_1757053669719/_build_env/.cargo/git/checkouts/zenoh-9c599d5ef3e0480e/78dea46/zenoh/src/api/builders/close.rs:121.
+[2m2026-12-16T08:29:56.393204Z[0m [31mERROR[0m ThreadId(12) [2mzenoh::api::session[0m[2m:[0m [3merror[0m[2m=[0mclose operation timed out! at /home/conda/feedstock_root/build_artifacts/libzenohc_1757053669719/_build_env/.cargo/git/checkouts/zenoh-9c599d5ef3e0480e/78dea46/zenoh/src/api/builders/close.rs:121.

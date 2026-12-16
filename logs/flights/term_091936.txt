@@ -1,0 +1,19 @@
+INFO:lsy_drone_racing.envs.real_race_env:Synthesized nominal track (seed: 133429315)
+Gate positions:
+[[ 0.66064906  0.22856729  0.75775295]
+ [ 1.2264395   0.8275556   1.2478373 ]
+ [-0.9365298  -0.10266478  0.63425213]
+ [-0.01855311 -0.86546683  1.192571  ]]
+Obstacle positions:
+[[-0.07687347  0.79844004  1.5546424 ]
+ [ 1.1287634   0.24587268  1.5849407 ]
+ [-1.3457149  -0.06011504  1.5274822 ]
+ [-0.3879116  -0.5841913   1.536272  ]]
+INFO:lsy_drone_racing.utils.crazyflie:Connecting to Crazyflie at radio://0/80/2M/E7E7E7E701...
+INFO:lsy_drone_racing.utils.crazyflie:Crazyflie connected to radio://0/80/2M/E7E7E7E701
+[best_cont] parameter overrides from CTRL_SET: {'topt_vf': 0.7, 'v_max': 3.0, 'tilt_max': 0.9, 'f_abs': 0.6, 'f_min': 0.25}
+Time-optimal trajectory: 4.22 s (computed in 11.5 s)
+[FlightLog] recording to /home/ws26_push_and_pray/lsy_drone_racing/logs/flights/flight_20261216_092004.npz
+INFO:__main__:Track time: 8.537s
+[FlightLog] 425 steps saved to /home/ws26_push_and_pray/lsy_drone_racing/logs/flights/flight_20261216_092004.npz
+[2m2026-12-16T08:20:34.838773Z[0m [31mERROR[0m ThreadId(13) [2mzenoh::api::session[0m[2m:[0m [3merror[0m[2m=[0mclose operation timed out! at /home/conda/feedstock_root/build_artifacts/libzenohc_1757053669719/_build_env/.cargo/git/checkouts/zenoh-9c599d5ef3e0480e/78dea46/zenoh/src/api/builders/close.rs:121.

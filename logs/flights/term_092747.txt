@@ -1,0 +1,130 @@
+INFO:lsy_drone_racing.envs.real_race_env:Synthesized nominal track (seed: 3632031826)
+Gate positions:
+[[ 0.47854576  0.20808943  0.67159104]
+ [ 1.0113641   1.042727    1.1903858 ]
+ [-1.1036832   0.09451193  0.6276943 ]
+ [ 0.12291379 -0.67238814  1.2542882 ]]
+Obstacle positions:
+[[ 0.15461288  0.8143233   1.6365937 ]
+ [ 1.1543239   0.45073658  1.54039   ]
+ [-1.3151795  -0.19495146  1.561394  ]
+ [-0.47908667 -0.5805817   1.5548122 ]]
+INFO:lsy_drone_racing.utils.crazyflie:Connecting to Crazyflie at radio://0/80/2M/E7E7E7E701...
+INFO:lsy_drone_racing.utils.crazyflie:Crazyflie connected to radio://0/80/2M/E7E7E7E701
+[best_cont] parameter overrides from CTRL_SET: {'topt_vf': 0.7, 'v_max': 3.0, 'tilt_max': 0.9, 'f_abs': 0.6, 'f_min': 0.25}
+Time-optimal trajectory: 4.57 s (computed in 9.7 s)
+[FlightLog] recording to /home/ws26_push_and_pray/lsy_drone_racing/logs/flights/flight_20261216_092817.npz
+Process SpawnProcess-2:
+Process SpawnProcess-3:
+Process SpawnProcess-1:
+Traceback (most recent call last):
+Traceback (most recent call last):
+Traceback (most recent call last):
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/multiprocessing/process.py", line 314, in _bootstrap
+    self.run()
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/multiprocessing/process.py", line 314, in _bootstrap
+    self.run()
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/multiprocessing/process.py", line 108, in run
+    self._target(*self._args, **self._kwargs)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/multiprocessing/process.py", line 108, in run
+    self._target(*self._args, **self._kwargs)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/drone_estimators/ros/connector.py", line 316, in tf_update
+    rclpy.spin_once(node, timeout_sec=0.1)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/drone_estimators/ros/connector.py", line 376, in estimate_update
+    rclpy.spin_once(node, timeout_sec=0.1)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/rclpy/__init__.py", line 303, in spin_once
+    executor.spin_once(timeout_sec=timeout_sec)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/rclpy/__init__.py", line 303, in spin_once
+    executor.spin_once(timeout_sec=timeout_sec)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/rclpy/executors.py", line 934, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/rclpy/executors.py", line 934, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/multiprocessing/process.py", line 314, in _bootstrap
+    self.run()
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/rclpy/executors.py", line 917, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/rclpy/executors.py", line 917, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/rclpy/executors.py", line 887, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/multiprocessing/process.py", line 108, in run
+    self._target(*self._args, **self._kwargs)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/rclpy/executors.py", line 887, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/rclpy/executors.py", line 789, in _wait_for_ready_callbacks
+    wait_set.wait(timeout_nsec)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/rclpy/executors.py", line 789, in _wait_for_ready_callbacks
+    wait_set.wait(timeout_nsec)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/drone_estimators/ros/connector.py", line 397, in command_publisher
+    cmd = queue.get(timeout=0.1)  # Get the latest message from the queue. Block if empty
+          ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/multiprocessing/queues.py", line 113, in get
+    if not self._poll(timeout):
+           ^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/multiprocessing/connection.py", line 257, in poll
+    return self._poll(timeout)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/multiprocessing/connection.py", line 440, in _poll
+    r = wait([self], timeout)
+        ^^^^^^^^^^^^^^^^^^^^^
+KeyboardInterrupt
+KeyboardInterrupt
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/multiprocessing/connection.py", line 1136, in wait
+    ready = selector.select(timeout)
+            ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/selectors.py", line 415, in select
+    fd_event_list = self._selector.poll(timeout)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+KeyboardInterrupt
+[best_cont] attitude measurement rejected at t=0.62s (37 deg from the prediction)
+[best_cont] attitude measurement rejected at t=0.64s (76 deg from the prediction)
+[best_cont] attitude measurement rejected at t=0.66s (103 deg from the prediction)
+[best_cont] attitude measurement rejected at t=0.68s (71 deg from the prediction)
+[best_cont] attitude measurement rejected at t=0.70s (73 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.10s (39 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.12s (53 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.14s (37 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.16s (28 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.18s (27 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.64s (47 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.66s (88 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.68s (93 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.70s (62 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.72s (52 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.76s (30 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.80s (31 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.82s (52 deg from the prediction)
+[best_cont] WATCHDOG: 0.41 m from the reference at t=1.82s, pos=[-0.72  0.52  0.77] -> holding position
+[best_cont] attitude measurement rejected at t=1.84s (63 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.86s (65 deg from the prediction)
+[best_cont] attitude measurement rejected at t=1.88s (61 deg from the prediction)
+[best_cont] attitude measurement rejected at t=2.74s (38 deg from the prediction)
+[best_cont] attitude measurement rejected at t=2.76s (83 deg from the prediction)
+[best_cont] attitude measurement rejected at t=2.78s (92 deg from the prediction)
+[best_cont] attitude measurement rejected at t=2.80s (58 deg from the prediction)
+[best_cont] attitude measurement rejected at t=2.82s (30 deg from the prediction)
+[best_cont] attitude measurement rejected at t=2.96s (37 deg from the prediction)
+[best_cont] attitude measurement rejected at t=2.98s (31 deg from the prediction)
+Traceback (most recent call last):
+  File "/home/ws26_push_and_pray/lsy_drone_racing/scripts/deploy.py", line 122, in <module>
+    fire.Fire(main)
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/fire/core.py", line 135, in Fire
+    component_trace = _Fire(component, args, parsed_flag_args, context, name)
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/fire/core.py", line 468, in _Fire
+    component, remaining_args = _CallAndUpdateTrace(
+                                ^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/.pixi/envs/deploy/lib/python3.12/site-packages/fire/core.py", line 684, in _CallAndUpdateTrace
+    component = fn(*varargs, **kwargs)
+                ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/ws26_push_and_pray/lsy_drone_racing/scripts/deploy.py", line 104, in main
+    time.sleep(1 / config.env.freq - dt)
+KeyboardInterrupt
+[FlightLog] 154 steps saved to /home/ws26_push_and_pray/lsy_drone_racing/logs/flights/flight_20261216_092817.npz
+[2m2026-12-16T08:28:30.887736Z[0m [31mERROR[0m ThreadId(11) [2mzenoh::api::session[0m[2m:[0m [3merror[0m[2m=[0mclose operation timed out! at /home/conda/feedstock_root/build_artifacts/libzenohc_1757053669719/_build_env/.cargo/git/checkouts/zenoh-9c599d5ef3e0480e/78dea46/zenoh/src/api/builders/close.rs:121.
+[2m2026-12-16T08:28:30.888723Z[0m [31mERROR[0m ThreadId(12) [2mzenoh::api::session[0m[2m:[0m [3merror[0m[2m=[0mclose operation timed out! at /home/conda/feedstock_root/build_artifacts/libzenohc_1757053669719/_build_env/.cargo/git/checkouts/zenoh-9c599d5ef3e0480e/78dea46/zenoh/src/api/builders/close.rs:121.
