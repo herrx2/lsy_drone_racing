@@ -589,6 +589,19 @@ class MyController(Controller):
         if _OVERRIDES:
             print(f"[best_cont] parameter overrides from CTRL_SET: {_OVERRIDES}")
 
+        # Start check before the (long) planning: the yaw set point is 0, so a drone that starts
+        # turned (or a motion capture that reports it turned, e.g. a 180 deg marker ambiguity)
+        # would be rotated during take-off. Real flight 2026-12-16 09:33 started at -175 deg and
+        # crashed after 0.9 s (CLAUDE.md, D25). The simulation randomizes the yaw by +-0.1 rad.
+        self.start_yaw_max = np.radians(15.0)  # refuse to start beyond this |yaw| [rad]; 0 = off
+        yaw0 = float(Rotation.from_quat(obs["quat"]).as_euler("ZYX")[0])
+        if self.start_yaw_max > 0 and abs(yaw0) > self.start_yaw_max:
+            raise RuntimeError(
+                f"[best_cont] START REFUSED: measured start yaw {np.degrees(yaw0):.0f} deg, "
+                f"allowed +-{np.degrees(self.start_yaw_max):.0f} deg. Place the drone facing +x, "
+                "check its yaw in the motion capture (marker layout / 180 deg ambiguity), restart."
+            )
+
         # ---- Time-optimal trajectory -------------------------------------------------------
         self.plan_n = 30  # nodes per segment
         self.plan_t_max = 15.1  # thrust limit [m/s^2]
