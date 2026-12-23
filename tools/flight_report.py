@@ -64,6 +64,27 @@ def delay_steps(d: dict, max_shift: int = 8) -> tuple[float, np.ndarray]:
     return float(k), rms
 
 
+def tilt_ratio(d: dict) -> float | None:
+    """Reached / commanded horizontal acceleration g*tan(tilt) in steady MPCC phases (D28).
+
+    Target: ~1.0. Real flights without gain gave ~0.47, the simulation 1.00. With a gain
+    ``acc_h_gain`` > 1 the ratio should rise towards 1.0 (the command is the MPCC's, unscaled).
+    """
+    if "tilt_cmd" not in d or "dtilt" not in d:
+        return None
+    m = (
+        (d["mode"] == 1)
+        & np.all(np.isfinite(d["tilt_cmd"]), axis=1)
+        & (np.degrees(np.linalg.norm(d["dtilt"], axis=1)) < 20)
+        & (np.linalg.norm(d["pos"] - d["ref"], axis=1) < 0.1)
+    )
+    if m.sum() < 20:
+        return None
+    c = np.tan(d["tilt_cmd"][m]).ravel()
+    y = np.tan(d["tilt"][m]).ravel()
+    return round(float(np.sum(c * y) / np.sum(c * c)), 2)
+
+
 def summary(d: dict) -> dict:
     """Key numbers of one flight."""
     meta = d["meta"]
@@ -100,6 +121,7 @@ def summary(d: dict) -> dict:
         "dist_end": _r(d["dist"][-1], 2),
         "f_cmd_max": round(float(d["f_cmd"].max()), 3),
         "v_pred_err_rms": _r(np.sqrt(np.mean(v_err[v_ok] ** 2, axis=0))) if v_ok.any() else None,
+        "tilt_ratio": tilt_ratio(d),
         "delay_steps": round(k_d, 2) if np.isfinite(k_d) else None,
         "delay_ms_extra": round((k_d - 1) * 1000 / freq, 0) if np.isfinite(k_d) else None,
         "tilt_rms_per_shift": _r(rms, 4),

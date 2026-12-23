@@ -698,6 +698,12 @@ class MyController(Controller):
         # Lower thrust bound of the MPCC: at minimum thrust the real motors give almost no torque
         # (flip of real flight 12:36 during a pitch reversal at 0.15 N)
         self.f_min = MPC_F_MIN
+        # Horizontal acceleration gain for the real drone: in all real flights the drone reached
+        # only ~0.47 x the commanded horizontal acceleration (g * tan(tilt)) in steady flight, the
+        # sim 1.00 x (CLAUDE.md, D28). The horizontal part of the acceleration set point is
+        # multiplied by this factor (1.0 = unchanged, sim); the sent tilt stays below the cap
+        self.acc_h_gain = 1.0
+        self.acc_h_tilt_max = 1.0  # max. tilt of the amplified set point [rad]
         self.f_abs = MPC_F_ABS  # absolute thrust limit of the MPCC at runtime [N]
         self.takeoff_height = 0.03  # vertical take-off up to start height + this (fixed thrust) [m]
         self.obs_height = 0.05  # disturbance observer active above start height + this [m]
@@ -1522,6 +1528,23 @@ class MyController(Controller):
             self._lg_mpc.update(tilt_cmd=tilt_cmd, rate_cmd=rate_b)
         return tilt_cmd, self._f_cmd, rate_b
 
+    def _scale_horizontal(self, a: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Amplify the horizontal part of the acceleration set point by ``acc_h_gain`` (D28).
+
+        The onboard controller aligns the thrust with (a + g); scaling its horizontal part by the
+        gain scales tan(tilt) of the set point. The vertical part (and thus the collective thrust
+        along the vertical) stays the same, and the resulting tilt is capped at acc_h_tilt_max.
+        """
+        if self.acc_h_gain == 1.0:
+            return a
+        f = a + GRAVITY
+        h = f[:2] * self.acc_h_gain
+        lim = np.tan(self.acc_h_tilt_max) * max(float(f[2]), 1e-3)
+        n = float(np.linalg.norm(h))
+        if n > lim:
+            h *= lim / n
+        return np.r_[h, f[2]] - GRAVITY
+
     @staticmethod
     def _attitude_to_acc(
         tilt_cmd: NDArray[np.float64], f_cmd: float, quat: NDArray[np.float64]
@@ -1723,7 +1746,7 @@ class MyController(Controller):
             return self._mellinger_cmd(self._path(self._s + 0.3), t * 1.0)
         tilt_cmd, f_cmd, rate_b = res
         self._f_est = f_cmd + (self._f_est - f_cmd) * np.exp(-1.0 / (self._freq * MPC_TAU))
-        a = self._attitude_to_acc(tilt_cmd, f_cmd, quat)
+        a = self._scale_horizontal(self._attitude_to_acc(tilt_cmd, f_cmd, quat))
         # Measurement as set point: the Mellinger only realises attitude / thrust
         return np.concatenate((p, v, a, [0.0, 0.0, 0.0, 1.0], rate_b)).astype(np.float32)
 
