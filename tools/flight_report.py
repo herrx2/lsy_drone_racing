@@ -100,6 +100,7 @@ def summary(d: dict) -> dict:
     v_ok = mpc[:-1] & mpc[1:] & np.all(np.isfinite(v_err), axis=1)
     air = mode > 0
     return {
+        "tag": meta.get("tag") or None,  # FLIGHT_TAG at recording time (e.g. the estimator)
         "steps": int(len(mode)),
         "duration_s": round(float(d["t"][-1]), 2) if len(mode) else 0.0,
         # the final observation (after the last step) is in the metadata of newer logs

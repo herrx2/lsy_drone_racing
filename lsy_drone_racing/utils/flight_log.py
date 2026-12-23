@@ -10,7 +10,7 @@ half-written.
 
 Usage (inside a controller)::
 
-    log = FlightLog.from_env(meta={...})  # None unless FLIGHT_LOG is set
+    log = FlightLog.from_env(meta={...})  # None unless FLIGHT_LOG is set; FLIGHT_TAG labels it
     log.record(t=..., pos=..., action=...)  # once per step, same keys every step
     log.add_path(tick, points)  # whenever the reference path changes
     log.close()  # final save
@@ -26,6 +26,7 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import re
 import signal
 import threading
 import time
@@ -35,24 +36,35 @@ from typing import Any
 import numpy as np
 
 ENV_VAR = "FLIGHT_LOG"
+TAG_VAR = "FLIGHT_TAG"  # free label of the flight, e.g. the estimator: FLIGHT_TAG=ekf
 
 
 class FlightLog:
     """Collect per-step data and save it periodically as one ``.npz`` file."""
 
     def __init__(
-        self, folder: str | Path, meta: dict[str, Any] | None = None, save_every: int = 50
+        self,
+        folder: str | Path,
+        meta: dict[str, Any] | None = None,
+        save_every: int = 50,
+        tag: str = "",
     ):
-        """Create the folder and the file name; nothing is written before the first save."""
+        """Create the folder and the file name; nothing is written before the first save.
+
+        A ``tag`` is stored in the metadata and appended to the file name (flight_<time>_<tag>).
+        """
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
+        tag = re.sub(r"[^A-Za-z0-9_-]+", "-", tag.strip()).strip("-")
         stamp = time.strftime("%Y%m%d_%H%M%S")
-        self.path = self.folder / f"flight_{stamp}.npz"
+        suffix = f"_{tag}" if tag else ""
+        self.path = self.folder / f"flight_{stamp}{suffix}.npz"
         k = 1
         while self.path.exists():  # several episodes within one second (simulation)
-            self.path = self.folder / f"flight_{stamp}_{k}.npz"
+            self.path = self.folder / f"flight_{stamp}_{k}{suffix}.npz"
             k += 1
         self.meta = dict(meta or {})
+        self.meta["tag"] = tag
         self.save_every = save_every
         self._rows: dict[str, list[np.ndarray]] = {}
         self._paths: list[tuple[int, np.ndarray]] = []
@@ -71,7 +83,7 @@ class FlightLog:
         # Default at the repo root, independent of the folder the script is started from
         repo = Path(__file__).resolve().parents[2]
         folder = repo / "logs" / "flights" if val in ("1", "true", "True") else Path(val)
-        log = cls(folder.expanduser().resolve(), meta)
+        log = cls(folder.expanduser().resolve(), meta, tag=os.environ.get(TAG_VAR, ""))
         print(f"[FlightLog] recording to {log.path}", flush=True)
         return log
 
