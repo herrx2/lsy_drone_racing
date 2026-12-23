@@ -303,10 +303,30 @@ def _time_optimal(
             "acceptable_tol": 1e-4,
         },
     )
+    t_solve = time.perf_counter()
     try:
         sol = opti.solve()
     except RuntimeError:
+        st = opti.stats()
+        _PLAN_LOG.append(
+            {
+                "ok": False,
+                "status": str(st.get("return_status")),
+                "iter": int(st.get("iter_count", -1)),
+                "s": round(time.perf_counter() - t_solve, 1),
+            }
+        )
         return None
+    st = opti.stats()
+    _PLAN_LOG.append(
+        {
+            "ok": True,
+            "status": str(st.get("return_status")),
+            "iter": int(st.get("iter_count", -1)),
+            "s": round(time.perf_counter() - t_solve, 1),
+            "lap": round(float(sum(sol.value(ts[i]) for i in range(nseg))), 2),
+        }
+    )
     pts, vel, tt, cross = [], [], [], []
     t0 = 0.0
     for i in range(nseg):
@@ -327,6 +347,7 @@ def _time_optimal(
 
 
 _PLAN_CACHE = {}
+_PLAN_LOG: list[dict] = []  # one entry per IPOPT solve of the planner (flight log, D33)
 
 
 # ======================================================================================
@@ -609,6 +630,7 @@ class MyController(Controller):
         self.plan_jerk = 150.0  # max. jerk per axis [m/s^3]
         self.plan_theta = 1.077  # max. angle flight direction <-> gate normal at a crossing [rad]
         self.plan_lat = 0.03  # crossing point: max. lateral offset from the gate centre [m]
+        self.plan_lat_relaxed = 0.06  # ... in the relaxed second planner stage [m]
         self.plan_r_pole = 0.165  # distance to the pole axis [m]
         # Unseen poles may be up to 0.15 m (per axis) away from their nominal position: keep this
         # much extra distance in the plan (costs a little time, avoids late swerves at 2-3 m/s)
@@ -642,6 +664,8 @@ class MyController(Controller):
         self.cross_dist = 0.2  # ... which start at least this far in front of the gate [m]
         self.gate_z = 0.05  # crossing height relative to the gate centre [m]
         self.arena_margin = 0.25  # planned path stays this far inside the safety limits [m]
+        self.gate_wall = 0.15  # ... but the bound always includes every gate centre + this [m]
+        self.wall_min = 0.05  # ... and never comes closer than this to the safety limit [m]
         self.run_out = 1.0  # run-out behind the last gate [m]
         # initial guesses for the planner: (via point distance at the gate, pole, frame distance)
         self.plan_starts = ((0.3, 0.25, 0.5), (0.5, 0.3, 0.5), (0.2, 0.35, 0.6))
@@ -714,6 +738,13 @@ class MyController(Controller):
         self.wd_tau = 0.4  # time constant of the braking manoeuvre [s]
         self.takeoff_dz = 0.04  # state at the hand-over to the MPCC: height above start [m]
         self.takeoff_vz = 0.6  # ... and climb rate [m/s] (start point of the plan)
+        # Real drone: some starts stayed on the ground for 45-50 s although the take-off thrust
+        # was commanded; a restart helped (CLAUDE.md, D31). Warn after this time [s]
+        self.liftoff_warn_s = 3.0
+        # Turn limit along the path: v <= sqrt(turn_a_max / curvature). The real drone reached
+        # ~5.4 m/s^2 lateral acceleration (p95) against ~12 m/s^2 in the plan (D32); 0 = off
+        self.turn_a_max = 0.0  # [m/s^2]
+        self.turn_v_min = 0.5  # the turn limit never goes below this [m/s]
         self.tun_z = 2000.0  # penalty for leaving the tunnel per m (linear / quadratic)
         self.tun_Z = 1e5
         self.z_min = 0.08  # ground (soft constraint in the MPCC) [m]
@@ -800,7 +831,22 @@ class MyController(Controller):
                 self._plan_start = np.asarray(self.plan_start_fix, dtype=float)
         except (AttributeError, IndexError, KeyError, TypeError):
             self._plan_start = self._start.copy()
+        # Real track: the config start ([0, 0, 0] in level3.toml) can be far from the drone
+        # (~1.6 m in the lab). Planning from there made IPOPT fail on 6 of 24 real tracks, and the
+        # path deformation then stretched the first segment to the real start (CLAUDE.md, D33).
+        # In sim the drone starts within +-0.14 m of the config start, so nothing changes there
+        self.plan_start_tol = 0.3  # plan from the real start if it is farther away than this [m]
+        if self.plan_start_fix is None and (
+            np.linalg.norm(self._plan_start[:2] - self._start[:2]) > self.plan_start_tol
+        ):
+            print(
+                f"[best_cont] planning from the real start {np.round(self._start, 2)} instead of "
+                f"the config start {np.round(self._plan_start, 2)}"
+            )
+            self._plan_start = self._start.copy()
         self._airborne = False
+        self._takeoff_steps = 0  # steps in take-off mode (lift-off warning)
+        self._liftoff_warned = False
         # Arena for the planner: safety limits of the track minus a margin (x, y) / ceiling (z)
         lo, hi = np.array([-2.5, -1.5, 0.0]), np.array([2.5, 1.5, 2.0])
         try:
@@ -810,6 +856,15 @@ class MyController(Controller):
             pass
         m = self.arena_margin
         self._bounds = (np.r_[lo[:2] + m, -1.0], np.r_[hi[:2] - m, hi[2] - m])
+        # A gate near the wall can lie outside the margin (real track 2026-12-23 10:55: gate at
+        # y = 1.34 m, bound 1.25 m -> planner infeasible, D33): widen the bound to the gate centre
+        # + gate_wall, but never closer than wall_min to the safety limit
+        gp_xy = np.asarray(obs["gates_pos"], dtype=float)[:, :2]
+        b_lo = np.minimum(self._bounds[0][:2], gp_xy.min(0) - self.gate_wall)
+        b_hi = np.maximum(self._bounds[1][:2], gp_xy.max(0) + self.gate_wall)
+        b_lo = np.maximum(b_lo, lo[:2] + self.wall_min)
+        b_hi = np.minimum(b_hi, hi[:2] - self.wall_min)
+        self._bounds = (np.r_[b_lo, self._bounds[0][2]], np.r_[b_hi, self._bounds[1][2]])
         self._arena = (lo, hi)
         self._wd_hold = None  # (start tick, position, end point) once the watchdog has fired
         self._plan_fallback = False
@@ -866,6 +921,8 @@ class MyController(Controller):
             "plan_time": self._plan_time,
             "plan_fallback": self._plan_fallback,
             "plan_relaxed": self._plan_relaxed,
+            "plan_start": self._plan_start,
+            "plan_attempts": getattr(self, "_plan_attempts", []),
             "keys": {
                 "mode": "0 take-off, 1 MPCC, 2 fallback (solver failure), 3 rescue, 4 watchdog",
                 "t": "wall time since the first step [s]",
@@ -1064,6 +1121,7 @@ class MyController(Controller):
         if plan is None and os.path.exists(cache_file):
             with np.load(cache_file) as z:
                 plan = {k: z[k] for k in z.files}
+        _PLAN_LOG.clear()
         if plan is None:
             t0 = time.perf_counter()
             # Several initial guesses (IPOPT only finds local optima), the fastest wins
@@ -1073,6 +1131,8 @@ class MyController(Controller):
                     break
                 guess = self._guess_segments(obs, d, r_pole, r_frame)
                 if guess is None:
+                    _PLAN_LOG.append({"ok": False, "status": "no initial guess"})
+                    _PLAN_LOG[-1].update(stage="main", guess=[d, r_pole, r_frame])
                     continue
                 # The plan starts where the vertical take-off hands over to the MPCC
                 p0 = self._plan_start + np.array([0.0, 0.0, self.takeoff_dz])
@@ -1088,6 +1148,7 @@ class MyController(Controller):
                     unseen,
                     cfg,
                 )
+                _PLAN_LOG[-1].update(stage="main", guess=[d, r_pole, r_frame])
                 if res is not None and (plan is None or res["t"][-1] < plan["t"][-1]):
                     plan = res
             if plan is None:
@@ -1099,10 +1160,15 @@ class MyController(Controller):
                     frame_extra=(0.0,) * len(gates_pos),
                     r_poles=(self.plan_r_pole,) * len(poles),
                     cpu_max=2.0 * self.plan_cpu_max,
+                    # a pole close behind a gate can leave no room for a centred crossing
+                    # (real track 2026-12-23 10:35, D33); the opening still has +-0.13 m
+                    lat=max(self.plan_lat, self.plan_lat_relaxed),
                 )
                 for d, r_pole, r_frame in self.plan_starts[:2]:
                     guess = self._guess_segments(obs, d, r_pole, r_frame)
                     if guess is None:
+                        _PLAN_LOG.append({"ok": False, "status": "no initial guess"})
+                        _PLAN_LOG[-1].update(stage="relaxed", guess=[d, r_pole, r_frame])
                         continue
                     plan = _time_optimal(
                         self._plan_start + np.array([0.0, 0.0, self.takeoff_dz]),
@@ -1116,6 +1182,7 @@ class MyController(Controller):
                         unseen,
                         relaxed,
                     )
+                    _PLAN_LOG[-1].update(stage="relaxed", guess=[d, r_pole, r_frame])
                     if plan is not None:
                         self._plan_relaxed = True
                         break
@@ -1141,6 +1208,7 @@ class MyController(Controller):
                 except OSError:
                     pass
             _PLAN_CACHE[key] = plan
+        self._plan_attempts = [dict(a) for a in _PLAN_LOG]  # empty: plan from the cache
 
         # Resample on a uniform arc-length grid, append the run-out
         P, V = plan["P"], plan["V"]
@@ -1367,6 +1435,15 @@ class MyController(Controller):
             cap[near] = np.minimum(cap[near], self.v_pass)
         v_lim = np.minimum(self.topt_vf * v_nom + 0.3, cap)
         vmax = np.minimum(self.v_max, np.interp(self._path.ss, self._path.knot_s, v_lim))
+        # Turn limit (D32): curvature of the arc-length path from the change of the unit tangent,
+        # smoothed over +-10 cm; the MPCC sees the limit over its horizon and brakes in time
+        if self.turn_a_max > 0:
+            ss = self._path.ss
+            kap = np.linalg.norm(np.gradient(self._path.tangent(ss), ss, axis=0), axis=1)
+            w = 21
+            kap = np.convolve(np.pad(kap, w // 2, mode="edge"), np.ones(w) / w, mode="valid")
+            v_turn = np.sqrt(self.turn_a_max / np.maximum(kap, 1e-6))
+            vmax = np.minimum(vmax, np.maximum(v_turn, self.turn_v_min))
         self._vmax = vmax
 
     # ==================================================================================
@@ -1674,6 +1751,18 @@ class MyController(Controller):
         self._airborne |= p[2] > self._start[2] + self.takeoff_height
         if not self._airborne:  # vertical take-off: measurement as set point, fixed thrust
             self._lg_mode = 0
+            self._takeoff_steps += 1
+            if (
+                not self._liftoff_warned
+                and self._takeoff_steps > self.liftoff_warn_s * self._freq
+                and p[2] < self._start[2] + 0.01
+            ):
+                self._liftoff_warned = True
+                print(
+                    f"[best_cont] NO LIFT-OFF after {self.liftoff_warn_s:.0f} s (height unchanged "
+                    f"at {p[2]:.3f} m) - press Ctrl+C and restart",
+                    flush=True,
+                )
             self._v_pred = None
             f_cmd = self.takeoff_f
             acc = np.array([0.0, 0.0, f_cmd / MELLINGER_F_PER_ACC]) - GRAVITY
@@ -1827,5 +1916,7 @@ class MyController(Controller):
         self._mpc_fail = 0
         self._att_ok = None
         self._att_rej = 0
+        self._takeoff_steps = 0
+        self._liftoff_warned = False
         if self._flog is not None:  # one file per episode (simulation with several runs)
             self._open_flight_log(self._last_obs)
